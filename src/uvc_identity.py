@@ -13,6 +13,7 @@ _ALLOWED_FIELDS = {
     "test_only",
     "allocation_confirmed",
     "bcd_device",
+    "composite_scope_confirmed",
 }
 
 
@@ -26,6 +27,7 @@ class Identity:
     test_only: bool
     allocation_confirmed: bool
     bcd_device: int = 0x0100
+    composite_scope_confirmed: bool = False
 
     @classmethod
     def private_test(cls) -> "Identity":
@@ -75,7 +77,7 @@ def load_identity(path: Path) -> Identity:
     extra = set(raw) - _ALLOWED_FIELDS
     if extra:
         raise ValueError(f"unsupported fields: {', '.join(sorted(extra))}")
-    required = _ALLOWED_FIELDS - {"bcd_device"}
+    required = _ALLOWED_FIELDS - {"bcd_device", "composite_scope_confirmed"}
     missing = required - set(raw)
     if missing:
         raise ValueError(f"missing fields: {', '.join(sorted(missing))}")
@@ -88,13 +90,24 @@ def load_identity(path: Path) -> Identity:
         test_only=bool(raw["test_only"]),
         allocation_confirmed=bool(raw["allocation_confirmed"]),
         bcd_device=_parse_u16(raw.get("bcd_device", 0x0100), "bcdDevice"),
+        composite_scope_confirmed=raw.get("composite_scope_confirmed", False) is True,
     )
     identity.validate()
     return identity
 
 
-def build_write_plan(gadget: Path, identity: Identity) -> dict[Path, str]:
+def build_write_plan(
+    gadget: Path, identity: Identity, *, profile: str = "camera-only"
+) -> dict[Path, str]:
+    """Validate an unbound gadget and return identity-only descriptor writes.
+
+    The microphone profile is opt-in; this never creates/configures functions.
+    """
+    if profile not in {"camera-only", "uvc-uac2-mic"}:
+        raise ValueError(f"unsupported USB profile: {profile}")
     identity.validate()
+    if profile == "uvc-uac2-mic" and not identity.test_only and not identity.composite_scope_confirmed:
+        raise ValueError("production composite allocation scope has not been confirmed")
     udc = gadget / "UDC"
     if not udc.is_file():
         raise RuntimeError(f"not a configfs USB gadget: {gadget}")
@@ -102,11 +115,35 @@ def build_write_plan(gadget: Path, identity: Identity) -> dict[Path, str]:
         raise RuntimeError("USB gadget must be unbound before descriptor changes")
     functions = gadget / "functions"
     function_names = {entry.name for entry in functions.iterdir() if entry.is_dir()}
-    unexpected = sorted(name for name in function_names if not name.startswith("uvc."))
-    if unexpected:
-        raise RuntimeError(f"non-UVC USB functions present: {', '.join(unexpected)}")
-    if not any(name.startswith("uvc.") for name in function_names):
-        raise RuntimeError("no UVC function is configured")
+    if profile == "camera-only":
+        unexpected = sorted(name for name in function_names if not name.startswith("uvc."))
+        if unexpected:
+            raise RuntimeError(f"non-UVC USB functions present: {', '.join(unexpected)}")
+        if not any(name.startswith("uvc.") for name in function_names):
+            raise RuntimeError("no UVC function is configured")
+    else:
+        video = {name for name in function_names if name.startswith("uvc.")}
+        audio = {name for name in function_names if name.startswith("uac2.")}
+        if len(video) != 1 or len(audio) != 1 or function_names != video | audio:
+            raise RuntimeError("composite requires exactly one UVC and one UAC2 function, no others")
+        mic = functions / next(iter(audio))
+        try:
+            capture = int((mic / "c_chmask").read_text(encoding="ascii").strip(), 0)
+            playback = int((mic / "p_chmask").read_text(encoding="ascii").strip(), 0)
+        except (OSError, ValueError) as ex:
+            raise RuntimeError("UAC2 capture/playback channel masks must be readable integers") from ex
+        if capture <= 0 or playback != 0:
+            raise RuntimeError("UAC2 must have capture channels and no playback/speaker channels")
+        configs = gadget / "configs"
+        config_dirs = [entry for entry in configs.iterdir() if entry.is_dir()]
+        if not config_dirs:
+            raise RuntimeError("composite requires a linked USB configuration")
+        for config in config_dirs:
+            links = {entry.name for entry in config.iterdir() if entry.is_symlink()}
+            if links != function_names or any(
+                (config / name).resolve() != (functions / name).resolve() for name in links
+            ):
+                raise RuntimeError("every configuration must link only the UVC and UAC2 functions")
     strings = gadget / "strings" / "0x409"
     return {
         gadget / "idVendor": f"0x{identity.vid:04x}",

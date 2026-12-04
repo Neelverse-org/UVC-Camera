@@ -1,0 +1,23 @@
+# Reference intent only; keys are platform-specific, not a deployable config.
+# Opt in explicitly. Never replace the camera-only default with this example.
+# UAC2 capture (microphone) enabled; playback (speaker) disabled.
+# No HID, mass-storage, network, or serial function may be linked.
+otg:
+  manufacturer: Neelverse Studios Private Limited
+  product: Neelverse UVC Camera and Microphone
+  serial: NVS-UVC-REPLACE-ME
+  device_version: 0x0100
+  devices:
+    camera:
+      enabled: true
+      start: true
+    audio:
+      enabled: true
+      capture_channels: 1  # configfs uac2 c_chmask must be nonzero
+      playback_channels: 0  # configfs uac2 p_chmask must be zero
+    drives:
+      enabled: false
+    ethernet:
+      enabled: false
+    serial:
+      enabled: false
