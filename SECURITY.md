@@ -6,10 +6,12 @@ The descriptor utility is fail-closed:
 - descriptor writes require an explicit `--apply` flag;
 - the gadget must be unbound before descriptor changes;
 - at least one UVC function must exist;
-- any HID, mass-storage, Ethernet, serial or other non-UVC function aborts;
+- default `camera-only` rejects any non-UVC function;
+- opt-in `uvc-uac2-mic` requires exactly one UVC and one capture-only UAC2
+  function, zero playback channels, and no extra function links;
 - `1209:0001` is accepted only as a private-test identity;
-- `1209:4E56` cannot be applied until `allocation_confirmed` is changed to
-  `true` after the pid.codes allocation is actually merged;
+- the checked-in `1209:4E56` example remains unconfirmed: its current public
+  pid.codes description covers UVC only, not the composite;
 - serial numbers must be unique-style printable ASCII values.
 
 Never copy a third party's VID/PID. Never ship the shared testing PID.
